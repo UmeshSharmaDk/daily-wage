@@ -9,10 +9,16 @@ An Android app (Kotlin + Jetpack Compose) for tracking attendance and daily wage
 - **Worker page:**
   - Month switcher and Present / Half day / Absent count tiles.
   - That month's payments.
-  - A day-by-day sheet for marking past days with one tap.
+  - A day-by-day sheet with the same Present / Half day / Absent switch for marking past days.
 - **Roles and wages:** 4 default roles, all editable. Earnings are (P + 0.5 × H) × the role's daily wage.
 
-On first launch, Work 1 is loaded from `app/src/main/assets/seed.json`, which was converted from the attendance sheet.
+On first launch the app starts with the 4 default roles from `app/src/main/assets/seed.json` and no works. Worker data lives only on the phone.
+
+## Automatic updates
+
+Like the billing and CRM apps, the app checks for a newer build each time it opens. If there is one, the Works screen shows **Update available**. Tapping **Update now** downloads the APK, checks its SHA-256, and opens Android's installer. The first time, Android asks you to allow installs from Daily Wage. Your attendance and payments are kept.
+
+The app reads `latest.json` from the `android-app` release, which CI refreshes on every build of `main`. Phones download it without signing in, so **this repository must be public**.
 
 ## Where data is kept
 

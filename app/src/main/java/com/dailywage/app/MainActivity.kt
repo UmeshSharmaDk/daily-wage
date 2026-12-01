@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
@@ -50,8 +52,11 @@ fun App(s: Store) {
     val go: (Screen) -> Unit = { stack.add(it) }
     val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     BackHandler(stack.size > 1, back)
+    val ctx = LocalContext.current
+    var update by remember { mutableStateOf<Updater.Release?>(null) }
+    LaunchedEffect(Unit) { update = Updater.check(ctx) } // once per launch
     when (val c = stack.last()) {
-        Screen.Works -> WorksScreen(s, go)
+        Screen.Works -> WorksScreen(s, go, update)
         Screen.Overview -> OverviewScreen(s, back, go)
         Screen.Roles -> RolesScreen(s, back)
         is Screen.WorkPage -> WorkScreen(s, c.id, back, go)
@@ -62,11 +67,12 @@ fun App(s: Store) {
 // ---- works list ----
 
 @Composable
-fun WorksScreen(s: Store, go: (Screen) -> Unit) {
+fun WorksScreen(s: Store, go: (Screen) -> Unit, update: Updater.Release?) {
     var adding by remember { mutableStateOf(false) }
     val month = LocalDate.now().toString().take(7)
     Page("Works", back = null, actions = { TextButton({ go(Screen.Roles) }) { Text("Roles & wages") } }, fab = "Add work" to { adding = true }) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
+            if (update != null) item { UpdateBanner(update) }
             if (s.works.isEmpty()) item { Empty("No works yet. Tap Add work to start one.") }
             else item {
                 val bal = s.works.sumOf { it.balance(s.roles) }
@@ -280,22 +286,7 @@ fun WorkerCard(k: Worker, roles: List<Role>, day: String, month: String, open: (
             }
             Muted("Earned ${k.wage(roles).money()} · Paid ${k.paid().money()} · ${k.days(month).fmt()} days in ${YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMM"))}")
             Spacer(Modifier.height(8.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                MarkOptions.forEachIndexed { i, (m, label, color) ->
-                    SegmentedButton(
-                        selected = k.marks[day] == m,
-                        onClick = { onMark(m) },
-                        shape = SegmentedButtonDefaults.itemShape(i, MarkOptions.size),
-                        modifier = Modifier.heightIn(min = 44.dp),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = color.copy(alpha = 0.12f),
-                            activeContentColor = color,
-                            activeBorderColor = color,
-                        ),
-                        icon = {},
-                    ) { Text(label, maxLines = 1) }
-                }
-            }
+            MarkSelector(k.marks[day], onMark)
         }
     }
 }
@@ -376,8 +367,7 @@ fun WorkerScreen(s: Store, workId: String, workerId: String, back: () -> Unit) {
             else item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                     Muted("Date", Modifier.width(56.dp))
-                    Muted("Tap P, H or A", Modifier.weight(1f))
-                    Muted("Paid")
+                    Muted("Attendance")
                 }
             }
             items(days, key = { it.toString() }) { d ->
@@ -389,14 +379,12 @@ fun WorkerScreen(s: Store, workId: String, workerId: String, back: () -> Unit) {
                             Text(d.format(dayNum), style = MaterialTheme.typography.titleMedium)
                             Muted(d.format(weekday))
                         }
-                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MarkOptions.forEach { (mark, _, color) ->
-                                MarkCircle(mark, color, k.marks[key] == mark) {
-                                    s.updateWorker(workId, workerId) { it.mark(key, if (it.marks[key] == mark) null else mark) }
-                                }
+                        Column(Modifier.weight(1f)) {
+                            MarkSelector(k.marks[key]) { mark ->
+                                s.updateWorker(workId, workerId) { it.mark(key, if (it.marks[key] == mark) null else mark) }
                             }
+                            if (paidDay > 0) Muted("Paid ${paidDay.money()} this day", Modifier.padding(top = 4.dp))
                         }
-                        if (paidDay > 0) Text(paidDay.money(), fontWeight = FontWeight.SemiBold) else Muted("–")
                     }
                     HorizontalDivider(Modifier.padding(top = 8.dp))
                 }
@@ -445,4 +433,31 @@ fun RolesScreen(s: Store, back: () -> Unit) {
     val names = s.roles.map { it.name }.toSet()
     if (adding) RoleDialog(null, names, { adding = false }) { s.saveRole(null, it); adding = false }
     editing?.let { r -> RoleDialog(r, names - r.name, { editing = null }) { s.saveRole(r.name, it); editing = null } }
+}
+
+// ---- self-update ----
+
+@Composable
+fun UpdateBanner(r: Updater.Release) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Float?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors(), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Update available", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Muted("Version ${r.versionName}, build ${r.versionCode}. Your attendance and payments stay as they are.")
+            error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = AbsentColor) }
+            Spacer(Modifier.height(8.dp))
+            val p = progress
+            if (p != null) {
+                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                Muted("Downloading ${(p * 100).toInt()}%")
+            } else Button({
+                error = null
+                progress = 0f
+                scope.launch { error = Updater.install(ctx, r) { progress = it }; progress = null }
+            }, Modifier.heightIn(min = 44.dp)) { Text("Update now") }
+        }
+    }
 }
