@@ -15,8 +15,13 @@ class WageTest {
         assertEquals(0.0, w.copy(role = "Gone").wage(roles), 0.0)
         assertEquals(null, w.mark("2026-11-01", null).marks["2026-11-01"])
         assertEquals(1, w.count(HALF))
-        assertEquals(2500.0, Work("w", "Site", listOf(w, w)).payable(roles), 0.0)
+        assertEquals(2500.0, Work("w", "Site", listOf(w, w)).earned(roles), 0.0)
         assertEquals("₹1,00,000", 100000.0.money())
+        val p = w.copy(payments = listOf(Payment("1", "2026-11-05", 300.0), Payment("2", "2026-12-02", 1000.0)))
+        assertEquals(300.0, p.paid("2026-11"), 0.0)
+        assertEquals(-50.0, p.balance(roles), 0.0) // earned 1250, paid 1300
+        assertEquals(-100.0, Work("w", "Site", listOf(p, p)).balance(roles), 0.0)
+        assertEquals("-₹50", (-50.0).money())
         assertEquals("₹500", 500.0.money())
         assertEquals("₹12,34,567.5", 1234567.5.money())
     }

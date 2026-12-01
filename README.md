@@ -2,11 +2,15 @@
 
 An Android app (Kotlin + Jetpack Compose) for tracking attendance and daily wages across multiple works.
 
-- **Works:** add, rename and delete works. Each card shows the current month's wage bill.
-- **Roles and wages:** 4 default roles (Mistri ₹800, Labour ₹500, Helper ₹400, Supervisor ₹1000). You can edit them and add more.
-- **Attendance:** pick a day, then tap P, H (half day) or A for each worker. "Mark rest present" fills in only the workers you haven't marked yet.
-- **Payable:** each worker's full amount payable (every marked day) is shown on their card, with month totals on their page.
-- **Wage calculation:** (P + 0.5 × H) × the role's daily wage.
+- **Complete overview:** balance due, earned and paid across all works, for all time or month by month. It also shows Present / Half day / Absent counts, a line per work, and every worker sorted by how much they're owed.
+- **Payments:** record money paid to a worker, whether wages or an advance, with a date and a note. Each worker shows Earned, Paid and Balance due. "Paid ahead" means they've been paid more than they've earned so far.
+- **Works:** add, rename and delete. Each work shows its balance due and this month's earnings.
+- **Daily attendance:** pick a day, then tap Present / Half day / Absent for each worker. "Mark the other N present" fills in only the workers you haven't marked yet.
+- **Worker page:**
+  - Month switcher and Present / Half day / Absent count tiles.
+  - That month's payments.
+  - A day-by-day sheet for marking past days with one tap.
+- **Roles and wages:** 4 default roles, all editable. Earnings are (P + 0.5 × H) × the role's daily wage.
 
 On first launch, Work 1 is loaded from `app/src/main/assets/seed.json`, which was converted from the attendance sheet.
 

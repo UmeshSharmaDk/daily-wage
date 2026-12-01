@@ -2,34 +2,25 @@
 
 package com.dailywage.app
 
-import android.app.DatePickerDialog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -41,28 +32,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = Store(File(filesDir, "data.json")) { assets.open("seed.json").bufferedReader().readText() }
-        setContent { MaterialTheme(colorScheme = Colors) { App(store) } }
+        setContent { MaterialTheme(colorScheme = AppColors) { App(store) } }
     }
 }
 
-// One flat accent for primary actions; status colours only mark attendance.
-private val Colors = lightColorScheme(
-    primary = Color(0xFF1D4ED8),
-    onPrimary = Color.White,
-    secondaryContainer = Color(0xFFE0E7FF),
-    onSecondaryContainer = Color(0xFF1E3A8A),
-    background = Color(0xFFF8FAFC),
-    surface = Color(0xFFF8FAFC),
-    surfaceContainerLow = Color.White,
-    outlineVariant = Color(0xFFE2E8F0),
-)
-private val PresentColor = Color(0xFF15803D)
-private val HalfColor = Color(0xFFB45309)
-private val AbsentColor = Color(0xFFB91C1C)
-private val MarkOptions = listOf(Triple(PRESENT, "Present", PresentColor), Triple(HALF, "Half day", HalfColor), Triple(ABSENT, "Absent", AbsentColor))
-
 sealed interface Screen {
     data object Works : Screen
+    data object Overview : Screen
     data object Roles : Screen
     data class WorkPage(val id: String) : Screen
     data class WorkerPage(val workId: String, val workerId: String) : Screen
@@ -70,56 +46,55 @@ sealed interface Screen {
 
 @Composable
 fun App(s: Store) {
-    var screen by remember { mutableStateOf<Screen>(Screen.Works) }
-    BackHandler(screen != Screen.Works) {
-        screen = (screen as? Screen.WorkerPage)?.let { Screen.WorkPage(it.workId) } ?: Screen.Works
+    val stack = remember { mutableStateListOf<Screen>(Screen.Works) }
+    val go: (Screen) -> Unit = { stack.add(it) }
+    val back: () -> Unit = { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
+    BackHandler(stack.size > 1, back)
+    when (val c = stack.last()) {
+        Screen.Works -> WorksScreen(s, go)
+        Screen.Overview -> OverviewScreen(s, back, go)
+        Screen.Roles -> RolesScreen(s, back)
+        is Screen.WorkPage -> WorkScreen(s, c.id, back, go)
+        is Screen.WorkerPage -> WorkerScreen(s, c.workId, c.workerId, back)
     }
-    when (val c = screen) {
-        Screen.Works -> WorksScreen(s, open = { screen = Screen.WorkPage(it) }, roles = { screen = Screen.Roles })
-        Screen.Roles -> RolesScreen(s) { screen = Screen.Works }
-        is Screen.WorkPage -> WorkScreen(s, c.id, back = { screen = Screen.Works }) { screen = Screen.WorkerPage(c.id, it) }
-        is Screen.WorkerPage -> WorkerScreen(s, c.workId, c.workerId) { screen = Screen.WorkPage(c.workId) }
-    }
 }
 
-// ---- period labels: every figure says what dates it covers ----
-
-private val dayFmt = DateTimeFormatter.ofPattern("EEE, d MMM yyyy")
-private val shortDay = DateTimeFormatter.ofPattern("d MMM")
-private val longDay = DateTimeFormatter.ofPattern("d MMM yyyy")
-
-/** "19 Nov 2025 to 28 Nov 2026" from ISO dates, or "no days marked yet". */
-fun period(days: Collection<String>): String {
-    if (days.isEmpty()) return "no days marked yet"
-    return "${LocalDate.parse(days.min()).format(longDay)} to ${LocalDate.parse(days.max()).format(longDay)}"
-}
-
-/** "1 Nov to 30 Nov 2026" for a "2026-11" month key. */
-fun monthPeriod(month: String): String {
-    val ym = YearMonth.parse(month)
-    return "${ym.atDay(1).format(shortDay)} to ${ym.atEndOfMonth().format(longDay)}"
-}
-
-// ---- screens ----
+// ---- works list ----
 
 @Composable
-fun WorksScreen(s: Store, open: (String) -> Unit, roles: () -> Unit) {
+fun WorksScreen(s: Store, go: (Screen) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     val month = LocalDate.now().toString().take(7)
-    Page("Works", back = null, actions = { TextButton(roles) { Text("Roles & wages") } }, fab = "Add work" to { adding = true }) {
-        if (s.works.isEmpty()) Empty("No works yet. Tap Add work to start one.")
+    Page("Works", back = null, actions = { TextButton({ go(Screen.Roles) }) { Text("Roles & wages") } }, fab = "Add work" to { adding = true }) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
+            if (s.works.isEmpty()) item { Empty("No works yet. Tap Add work to start one.") }
+            else item {
+                val bal = s.works.sumOf { it.balance(s.roles) }
+                OutlinedCard(Modifier.fillMaxWidth().clickable { go(Screen.Overview) }, colors = cardColors()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Stat("${balanceLabel(bal)} · all works", bal.balanceMoney(), big = true)
+                        Spacer(Modifier.height(12.dp))
+                        Row {
+                            Stat("Earned", s.works.sumOf { it.earned(s.roles) }.money(), Modifier.weight(1f))
+                            Stat("Paid", s.works.sumOf { it.paid() }.money(), Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Open complete overview", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             items(s.works, key = { it.id }) { w ->
-                OutlinedCard(Modifier.fillMaxWidth().clickable { open(w.id) }, colors = CardColors()) {
+                val bal = w.balance(s.roles)
+                OutlinedCard(Modifier.fillMaxWidth().clickable { go(Screen.WorkPage(w.id)) }, colors = cardColors()) {
                     Column(Modifier.padding(16.dp)) {
                         Text(w.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Muted("${w.workers.size} workers")
                         Spacer(Modifier.height(12.dp))
                         Row {
-                            Stat("Total payable", w.payable(s.roles).money(), big = true, modifier = Modifier.weight(1f))
-                            Stat(monthPeriod(month), w.payable(s.roles, month).money())
+                            Stat(balanceLabel(bal), bal.balanceMoney(), Modifier.weight(1f))
+                            Stat("Earned · ${YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMM"))}", w.earned(s.roles, month).money(), Modifier.weight(1f))
                         }
-                        Muted(period(w.workers.flatMap { it.marks.keys }))
+                        Muted("Earned ${w.earned(s.roles).money()} · Paid ${w.paid().money()} · ${period(w.workers.flatMap { it.dates() })}")
                     }
                 }
             }
@@ -128,8 +103,88 @@ fun WorksScreen(s: Store, open: (String) -> Unit, roles: () -> Unit) {
     if (adding) NameDialog("New work", "Add work", "", { adding = false }) { s.saveWorks(s.works + Work(newId(), it)); adding = false }
 }
 
+// ---- complete overview across every work ----
+
 @Composable
-fun WorkScreen(s: Store, id: String, back: () -> Unit, openWorker: (String) -> Unit) {
+fun OverviewScreen(s: Store, back: () -> Unit, go: (Screen) -> Unit) {
+    var month by remember { mutableStateOf<YearMonth?>(null) } // null = all time
+    val p = month?.toString() ?: ""
+    val all = s.works.flatMap { w -> w.workers.map { w to it } }
+    val workers = all.map { it.second }
+    val periodLabel = month?.let { monthPeriod(it.toString()) } ?: period(workers.flatMap { it.dates() })
+    val bal = s.works.sumOf { it.balance(s.roles) }
+
+    Page("Complete overview", back) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
+            item {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(month == null, { month = null }, SegmentedButtonDefaults.itemShape(0, 2), Modifier.heightIn(min = 44.dp)) { Text("All time") }
+                    SegmentedButton(month != null, { if (month == null) month = YearMonth.now() }, SegmentedButtonDefaults.itemShape(1, 2), Modifier.heightIn(min = 44.dp)) { Text("By month") }
+                }
+            }
+            month?.let { m -> item { MonthBar(m) { month = it } } }
+            item {
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Stat("${balanceLabel(bal)} · all works, all time", bal.balanceMoney(), big = true)
+                        Spacer(Modifier.height(12.dp))
+                        Muted(periodLabel)
+                        Row {
+                            Stat("Earned", s.works.sumOf { it.earned(s.roles, p) }.money(), Modifier.weight(1f))
+                            Stat("Paid", s.works.sumOf { it.paid(p) }.money(), Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile(workers.sumOf { it.count(PRESENT, p) }.toString(), "Present", PresentColor, Modifier.weight(1f))
+                    Tile(workers.sumOf { it.count(HALF, p) }.toString(), "Half day", HalfColor, Modifier.weight(1f))
+                    Tile(workers.sumOf { it.count(ABSENT, p) }.toString(), "Absent", AbsentColor, Modifier.weight(1f))
+                    Tile(workers.size.toString(), "Workers", MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                }
+            }
+            item { SectionTitle("Works") }
+            items(s.works, key = { it.id }) { w ->
+                val wb = w.balance(s.roles)
+                OutlinedCard(Modifier.fillMaxWidth().clickable { go(Screen.WorkPage(w.id)) }, colors = cardColors()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(w.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        Row {
+                            Stat("Earned", w.earned(s.roles, p).money(), Modifier.weight(1f))
+                            Stat("Paid", w.paid(p).money(), Modifier.weight(1f))
+                            Stat(balanceLabel(wb), wb.balanceMoney(), Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            item { SectionTitle("Balance due by worker") }
+            items(all.sortedByDescending { it.second.balance(s.roles) }, key = { it.second.id }) { (w, k) ->
+                val kb = k.balance(s.roles)
+                OutlinedCard(Modifier.fillMaxWidth().clickable { go(Screen.WorkerPage(w.id, k.id)) }, colors = cardColors()) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(k.name)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(k.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Muted("${w.name} · Earned ${k.wage(s.roles, p).money()} · Paid ${k.paid(p).money()}")
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Muted(balanceLabel(kb))
+                            Text(kb.balanceMoney(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- one work: daily attendance ----
+
+@Composable
+fun WorkScreen(s: Store, id: String, back: () -> Unit, go: (Screen) -> Unit) {
     val work = s.works.find { it.id == id } ?: return
     var date by remember { mutableStateOf(LocalDate.now()) }
     var adding by remember { mutableStateOf(false) }
@@ -139,6 +194,7 @@ fun WorkScreen(s: Store, id: String, back: () -> Unit, openWorker: (String) -> U
     val day = date.toString()
     val month = day.take(7)
     val today = work.workers.mapNotNull { it.marks[day] }
+    val bal = work.balance(s.roles)
 
     Page(work.name, back, actions = {
         IconButton({ renaming = true }) { Icon(Icons.Default.Edit, "Rename work") }
@@ -146,39 +202,46 @@ fun WorkScreen(s: Store, id: String, back: () -> Unit, openWorker: (String) -> U
     }, fab = "Add worker" to { adding = true }) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
             item {
-                OutlinedCard(Modifier.fillMaxWidth(), colors = CardColors()) {
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
                     Column(Modifier.padding(16.dp)) {
-                        Stat("Total payable · ${period(work.workers.flatMap { it.marks.keys })}", work.payable(s.roles).money(), big = true)
+                        Stat("${balanceLabel(bal)} · ${period(work.workers.flatMap { it.dates() })}", bal.balanceMoney(), big = true)
                         Spacer(Modifier.height(12.dp))
                         Row {
-                            Stat(monthPeriod(month), work.payable(s.roles, month).money(), modifier = Modifier.weight(1f))
+                            Stat("Earned", work.earned(s.roles).money(), Modifier.weight(1f))
+                            Stat("Paid", work.paid().money(), Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row {
+                            Stat(monthPeriod(month), work.earned(s.roles, month).money(), Modifier.weight(1f))
                             Stat("Marked on ${date.format(shortDay)}",
-                                "${today.count { it == PRESENT }} P · ${today.count { it == HALF }} H · ${today.count { it == ABSENT }} A")
+                                "${today.count { it == PRESENT }} P · ${today.count { it == HALF }} H · ${today.count { it == ABSENT }} A",
+                                Modifier.weight(1f))
                         }
                     }
                 }
             }
             item {
-                OutlinedCard(Modifier.fillMaxWidth(), colors = CardColors()) {
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
                     Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ date = date.minusDays(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous day") }
-                        TextButton({
-                            DatePickerDialog(ctx, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) },
-                                date.year, date.monthValue - 1, date.dayOfMonth).show()
-                        }, Modifier.weight(1f)) { Text(date.format(dayFmt), style = MaterialTheme.typography.titleMedium) }
+                        TextButton({ pickDate(ctx, date) { date = it } }, Modifier.weight(1f)) {
+                            Text(date.format(dayFmt), style = MaterialTheme.typography.titleMedium)
+                        }
                         IconButton({ date = date.plusDays(1) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next day") }
                     }
                 }
             }
-            if (work.workers.isNotEmpty()) item {
+            if (work.workers.isEmpty()) item { Empty("No workers yet. Tap Add worker.") }
+            else item {
+                val left = work.workers.size - today.size
                 OutlinedButton(
                     { s.updateWork(id) { w -> w.copy(workers = w.workers.map { if (it.marks[day] == null) it.mark(day, PRESENT) else it }) } },
                     Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                    enabled = today.size < work.workers.size,
-                ) { Text(if (today.size < work.workers.size) "Mark everyone else present" else "Everyone is marked for this day") }
-            } else item { Empty("No workers yet. Tap Add worker.") }
+                    enabled = left > 0,
+                ) { Text(if (left > 0) "Mark the other $left present" else "Everyone is marked for this day") }
+            }
             items(work.workers, key = { it.id }) { k ->
-                WorkerCard(k, s.roles, day, month, open = { openWorker(k.id) }) { m ->
+                WorkerCard(k, s.roles, day, month, open = { go(Screen.WorkerPage(id, k.id)) }) { m ->
                     s.updateWorker(id, k.id) { it.mark(day, if (it.marks[day] == m) null else m) }
                 }
             }
@@ -191,7 +254,7 @@ fun WorkScreen(s: Store, id: String, back: () -> Unit, openWorker: (String) -> U
     if (renaming) NameDialog("Rename work", "Rename work", work.name, { renaming = false }) { n ->
         s.updateWork(id) { it.copy(name = n) }; renaming = false
     }
-    if (deleting) ConfirmDialog("Delete ${work.name} and all its attendance?", "Delete work", { deleting = false }) {
+    if (deleting) ConfirmDialog("Delete ${work.name} with all its attendance and payments?", "Delete work", { deleting = false }) {
         s.saveWorks(s.works.filter { it.id != id }); back()
     }
 }
@@ -199,7 +262,8 @@ fun WorkScreen(s: Store, id: String, back: () -> Unit, openWorker: (String) -> U
 @Composable
 fun WorkerCard(k: Worker, roles: List<Role>, day: String, month: String, open: () -> Unit, onMark: (String) -> Unit) {
     val rate = roles.find { it.name == k.role }?.wage ?: 0.0
-    OutlinedCard(Modifier.fillMaxWidth(), colors = CardColors()) {
+    val bal = k.balance(roles)
+    OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(k.name)
@@ -210,11 +274,11 @@ fun WorkerCard(k: Worker, roles: List<Role>, day: String, month: String, open: (
                     Muted("${k.role} · ${rate.money()}/day")
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Muted("Payable")
-                    Text(k.wage(roles).money(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Muted(balanceLabel(bal))
+                    Text(bal.balanceMoney(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Muted("${k.days().fmt()} days in all · ${k.days(month).fmt()} days, ${k.wage(roles, month).money()} in ${YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMM"))}")
+            Muted("Earned ${k.wage(roles).money()} · Paid ${k.paid().money()} · ${k.days(month).fmt()} days in ${YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMM"))}")
             Spacer(Modifier.height(8.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 MarkOptions.forEachIndexed { i, (m, label, color) ->
@@ -236,55 +300,127 @@ fun WorkerCard(k: Worker, roles: List<Role>, day: String, month: String, open: (
     }
 }
 
+// ---- one worker: month sheet and payments ----
+
+private val dayNum = DateTimeFormatter.ofPattern("dd")
+private val weekday = DateTimeFormatter.ofPattern("EEE")
+
 @Composable
 fun WorkerScreen(s: Store, workId: String, workerId: String, back: () -> Unit) {
     val k = s.works.find { it.id == workId }?.workers?.find { it.id == workerId } ?: return
+    var month by remember { mutableStateOf(YearMonth.now()) }
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var paying by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Payment?>(null) }
     val rate = s.roles.find { it.name == k.role }?.wage ?: 0.0
-    val months = k.marks.keys.map { it.take(7) }.distinct().sortedDescending()
+    val m = month.toString()
+    val bal = k.balance(s.roles)
+    val today = LocalDate.now()
+    val days = (1..month.lengthOfMonth()).map { month.atDay(it) }.filter { !it.isAfter(today) }
+    val monthPayments = k.payments.filter { it.date.startsWith(m) }.sortedByDescending { it.date }
 
     Page(k.name, back, actions = {
         IconButton({ editing = true }) { Icon(Icons.Default.Edit, "Edit worker") }
         IconButton({ deleting = true }) { Icon(Icons.Default.Delete, "Delete worker") }
-    }) {
+    }, fab = "Record payment" to { paying = true }) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
             item {
-                OutlinedCard(Modifier.fillMaxWidth(), colors = CardColors()) {
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
                     Column(Modifier.padding(16.dp)) {
-                        Stat("Total payable · ${period(k.marks.keys)}", k.wage(s.roles).money(), big = true)
+                        Stat("${balanceLabel(bal)} · ${period(k.dates())}", bal.balanceMoney(), big = true)
                         Spacer(Modifier.height(12.dp))
                         Row {
-                            Stat("Days worked", k.days().fmt(), modifier = Modifier.weight(1f))
-                            Stat("Rate · ${k.role}", "${rate.money()}/day")
+                            Stat("Earned", k.wage(s.roles).money(), Modifier.weight(1f))
+                            Stat("Paid", k.paid().money(), Modifier.weight(1f))
                         }
                         Spacer(Modifier.height(8.dp))
-                        Muted("Present ${k.count(PRESENT)} · Half day ${k.count(HALF)} · Absent ${k.count(ABSENT)}")
+                        Muted("${k.role} · ${rate.money()}/day · ${k.days().fmt()} days worked in all")
                     }
                 }
             }
-            if (months.isEmpty()) item { Empty("No attendance marked yet.") }
-            items(months) { m ->
-                OutlinedCard(Modifier.fillMaxWidth(), colors = CardColors()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(monthPeriod(m), style = MaterialTheme.typography.titleMedium)
-                            Muted("Present ${k.count(PRESENT, m)} · Half ${k.count(HALF, m)} · Absent ${k.count(ABSENT, m)}")
-                        }
-                        Text(k.wage(s.roles, m).money(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            item { MonthBar(month) { month = it } }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tile(k.count(PRESENT, m).toString(), "Present", PresentColor, Modifier.weight(1f))
+                    Tile(k.count(HALF, m).toString(), "Half day", HalfColor, Modifier.weight(1f))
+                    Tile(k.count(ABSENT, m).toString(), "Absent", AbsentColor, Modifier.weight(1f))
+                }
+            }
+            item {
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
+                    Row(Modifier.padding(16.dp)) {
+                        Stat("Earned · ${monthPeriod(m)}", k.wage(s.roles, m).money(), Modifier.weight(1f))
+                        Stat("Paid in ${month.format(DateTimeFormatter.ofPattern("MMM"))}", k.paid(m).money())
                     }
+                }
+            }
+
+            item { SectionTitle("Payments in ${month.format(monthName)}") }
+            if (monthPayments.isEmpty()) item { Muted("No payments this month. Tap Record payment to add one.") }
+            items(monthPayments, key = { it.id }) { pay ->
+                OutlinedCard(Modifier.fillMaxWidth(), colors = cardColors()) {
+                    Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(LocalDate.parse(pay.date).format(dayFmt), style = MaterialTheme.typography.titleSmall)
+                            if (pay.note.isNotEmpty()) Muted(pay.note)
+                        }
+                        Text(pay.amount.money(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        IconButton({ removing = pay }) { Icon(Icons.Default.Delete, "Delete payment") }
+                    }
+                }
+            }
+
+            item { SectionTitle("Attendance") }
+            if (days.isEmpty()) item { Muted("This month hasn't started yet.") }
+            else item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    Muted("Date", Modifier.width(56.dp))
+                    Muted("Tap P, H or A", Modifier.weight(1f))
+                    Muted("Paid")
+                }
+            }
+            items(days, key = { it.toString() }) { d ->
+                val key = d.toString()
+                val paidDay = k.payments.filter { it.date == key }.sumOf { it.amount }
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.width(56.dp)) {
+                            Text(d.format(dayNum), style = MaterialTheme.typography.titleMedium)
+                            Muted(d.format(weekday))
+                        }
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MarkOptions.forEach { (mark, _, color) ->
+                                MarkCircle(mark, color, k.marks[key] == mark) {
+                                    s.updateWorker(workId, workerId) { it.mark(key, if (it.marks[key] == mark) null else mark) }
+                                }
+                            }
+                        }
+                        if (paidDay > 0) Text(paidDay.money(), fontWeight = FontWeight.SemiBold) else Muted("–")
+                    }
+                    HorizontalDivider(Modifier.padding(top = 8.dp))
                 }
             }
         }
     }
 
+    if (paying) PaymentDialog(k, s.roles, { paying = false }) { pay ->
+        s.updateWorker(workId, workerId) { it.copy(payments = it.payments + pay) }; paying = false
+    }
+    removing?.let { pay ->
+        ConfirmDialog("Delete the ${pay.amount.money()} payment of ${LocalDate.parse(pay.date).format(longDay)}?", "Delete payment", { removing = null }) {
+            s.updateWorker(workId, workerId) { it.copy(payments = it.payments.filter { p -> p.id != pay.id }) }; removing = null
+        }
+    }
     if (editing) WorkerDialog(s.roles, k, { editing = false }) { n, r ->
         s.updateWorker(workId, workerId) { it.copy(name = n, role = r) }; editing = false
     }
-    if (deleting) ConfirmDialog("Delete ${k.name} and their attendance?", "Delete worker", { deleting = false }) {
+    if (deleting) ConfirmDialog("Delete ${k.name} with their attendance and payments?", "Delete worker", { deleting = false }) {
         s.updateWork(workId) { w -> w.copy(workers = w.workers.filter { it.id != workerId }) }; back()
     }
 }
+
+// ---- roles ----
 
 @Composable
 fun RolesScreen(s: Store, back: () -> Unit) {
@@ -294,7 +430,7 @@ fun RolesScreen(s: Store, back: () -> Unit) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = ListPadding) {
             items(s.roles, key = { it.name }) { r ->
                 val count = s.works.sumOf { w -> w.workers.count { it.role == r.name } }
-                OutlinedCard(Modifier.fillMaxWidth().clickable { editing = r }, colors = CardColors()) {
+                OutlinedCard(Modifier.fillMaxWidth().clickable { editing = r }, colors = cardColors()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(r.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -309,159 +445,4 @@ fun RolesScreen(s: Store, back: () -> Unit) {
     val names = s.roles.map { it.name }.toSet()
     if (adding) RoleDialog(null, names, { adding = false }) { s.saveRole(null, it); adding = false }
     editing?.let { r -> RoleDialog(r, names - r.name, { editing = null }) { s.saveRole(r.name, it); editing = null } }
-}
-
-// ---- shared pieces ----
-
-private val ListPadding = PaddingValues(top = 4.dp, bottom = 96.dp) // room above the floating button
-
-@Composable
-private fun CardColors() = CardDefaults.outlinedCardColors(containerColor = Color.White)
-
-@Composable
-fun Stat(label: String, value: String, big: Boolean = false, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Muted(label)
-        Text(value, style = if (big) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-fun Muted(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-fun Empty(text: String) {
-    Text(text, Modifier.fillMaxWidth().padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-fun Avatar(name: String) {
-    val initials = name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }
-    Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-        Text(initials, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
-    }
-}
-
-@Composable
-fun Page(
-    title: String,
-    back: (() -> Unit)?,
-    actions: @Composable RowScope.() -> Unit = {},
-    fab: Pair<String, () -> Unit>? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { if (back != null) IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-        floatingActionButton = {
-            if (fab != null) ExtendedFloatingActionButton(
-                onClick = fab.second,
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text(fab.first) },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
-        },
-    ) { pad -> Column(Modifier.padding(pad).padding(horizontal = 16.dp).fillMaxSize(), content = content) }
-}
-
-@Composable
-fun NameDialog(title: String, action: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
-        confirmButton = { PrimaryButton(action, if (name.isBlank()) "Enter a name first" else null) { onOk(name.trim()) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-fun WorkerDialog(roles: List<Role>, initial: Worker?, onDismiss: () -> Unit, onOk: (String, String) -> Unit) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var role by remember { mutableStateOf(initial?.role ?: roles.firstOrNull()?.name ?: "") }
-    var open by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add worker" else "Edit worker") },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                Spacer(Modifier.height(12.dp))
-                Muted("Role")
-                Box {
-                    OutlinedButton({ open = true }, Modifier.heightIn(min = 44.dp)) {
-                        Text(roles.find { it.name == role }?.let { "${it.name} · ${it.wage.money()}/day" } ?: "Choose role")
-                    }
-                    DropdownMenu(open, { open = false }) {
-                        roles.forEach { r ->
-                            DropdownMenuItem(text = { Text("${r.name} · ${r.wage.money()}/day") }, onClick = { role = r.name; open = false })
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            val reason = when { name.isBlank() -> "Enter the worker's name first"; role.isEmpty() -> "Add a role first"; else -> null }
-            PrimaryButton(if (initial == null) "Add worker" else "Save worker", reason) { onOk(name.trim(), role) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-fun RoleDialog(initial: Role?, taken: Set<String>, onDismiss: () -> Unit, onOk: (Role) -> Unit) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var wage by remember { mutableStateOf(initial?.wage?.fmt() ?: "") }
-    val w = wage.toDoubleOrNull()
-    val dup = name.trim() in taken
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Add role" else "Edit role") },
-        text = {
-            Column {
-                OutlinedTextField(name, { name = it }, label = { Text("Role") }, singleLine = true,
-                    isError = dup, supportingText = { if (dup) Text("Role already exists") })
-                OutlinedTextField(wage, { wage = it }, label = { Text("Daily wage (₹)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-            }
-        },
-        confirmButton = {
-            val reason = when {
-                name.isBlank() -> "Name the role first"
-                dup -> "That role already exists"
-                w == null || w < 0 -> "Enter the daily wage first"
-                else -> null
-            }
-            PrimaryButton(if (initial == null) "Add role" else "Save role", reason) { onOk(Role(name.trim(), w!!)) }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-fun ConfirmDialog(message: String, action: String, onDismiss: () -> Unit, onOk: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        text = { Text(message) },
-        confirmButton = { PrimaryButton(action, null, onOk) },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** The one filled button in a dialog. A disabled button shows why instead of its action. */
-@Composable
-fun PrimaryButton(action: String, disabledReason: String?, onClick: () -> Unit) {
-    Button(onClick, Modifier.heightIn(min = 44.dp), enabled = disabledReason == null) { Text(disabledReason ?: action) }
 }
