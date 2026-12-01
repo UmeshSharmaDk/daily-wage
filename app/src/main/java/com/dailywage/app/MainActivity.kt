@@ -286,22 +286,7 @@ fun WorkerCard(k: Worker, roles: List<Role>, day: String, month: String, open: (
             }
             Muted("Earned ${k.wage(roles).money()} · Paid ${k.paid().money()} · ${k.days(month).fmt()} days in ${YearMonth.parse(month).format(DateTimeFormatter.ofPattern("MMM"))}")
             Spacer(Modifier.height(8.dp))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                MarkOptions.forEachIndexed { i, (m, label, color) ->
-                    SegmentedButton(
-                        selected = k.marks[day] == m,
-                        onClick = { onMark(m) },
-                        shape = SegmentedButtonDefaults.itemShape(i, MarkOptions.size),
-                        modifier = Modifier.heightIn(min = 44.dp),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = color.copy(alpha = 0.12f),
-                            activeContentColor = color,
-                            activeBorderColor = color,
-                        ),
-                        icon = {},
-                    ) { Text(label, maxLines = 1) }
-                }
-            }
+            MarkSelector(k.marks[day], onMark)
         }
     }
 }
@@ -382,8 +367,7 @@ fun WorkerScreen(s: Store, workId: String, workerId: String, back: () -> Unit) {
             else item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                     Muted("Date", Modifier.width(56.dp))
-                    Muted("Tap P, H or A", Modifier.weight(1f))
-                    Muted("Paid")
+                    Muted("Attendance")
                 }
             }
             items(days, key = { it.toString() }) { d ->
@@ -395,14 +379,12 @@ fun WorkerScreen(s: Store, workId: String, workerId: String, back: () -> Unit) {
                             Text(d.format(dayNum), style = MaterialTheme.typography.titleMedium)
                             Muted(d.format(weekday))
                         }
-                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            MarkOptions.forEach { (mark, _, color) ->
-                                MarkCircle(mark, color, k.marks[key] == mark) {
-                                    s.updateWorker(workId, workerId) { it.mark(key, if (it.marks[key] == mark) null else mark) }
-                                }
+                        Column(Modifier.weight(1f)) {
+                            MarkSelector(k.marks[key]) { mark ->
+                                s.updateWorker(workId, workerId) { it.mark(key, if (it.marks[key] == mark) null else mark) }
                             }
+                            if (paidDay > 0) Muted("Paid ${paidDay.money()} this day", Modifier.padding(top = 4.dp))
                         }
-                        if (paidDay > 0) Text(paidDay.money(), fontWeight = FontWeight.SemiBold) else Muted("–")
                     }
                     HorizontalDivider(Modifier.padding(top = 8.dp))
                 }

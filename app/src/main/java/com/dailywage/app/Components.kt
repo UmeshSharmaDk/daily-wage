@@ -5,7 +5,6 @@ package com.dailywage.app
 import android.app.DatePickerDialog
 import android.content.Context
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -127,16 +126,25 @@ fun Tile(value: String, label: String, color: Color, modifier: Modifier = Modifi
     }
 }
 
-/** One-tap attendance circle: filled when chosen, outlined otherwise. */
+/** Present / Half day / Absent as one full-text switch. Tapping the chosen one again clears it. */
 @Composable
-fun MarkCircle(label: String, color: Color, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(44.dp).clip(CircleShape)
-            .background(if (selected) color else Color.Transparent)
-            .border(1.5.dp, color, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, color = if (selected) Color.White else color, fontWeight = FontWeight.SemiBold) }
+fun MarkSelector(selected: String?, onMark: (String) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        MarkOptions.forEachIndexed { i, (m, label, color) ->
+            SegmentedButton(
+                selected = selected == m,
+                onClick = { onMark(m) },
+                shape = SegmentedButtonDefaults.itemShape(i, MarkOptions.size),
+                modifier = Modifier.heightIn(min = 44.dp),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = color.copy(alpha = 0.12f),
+                    activeContentColor = color,
+                    activeBorderColor = color,
+                ),
+                icon = {},
+            ) { Text(label, maxLines = 1) }
+        }
+    }
 }
 
 @Composable
