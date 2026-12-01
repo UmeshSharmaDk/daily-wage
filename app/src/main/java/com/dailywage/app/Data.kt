@@ -36,10 +36,14 @@ fun Work.payable(roles: List<Role>, prefix: String = "") = workers.sumOf { it.wa
 
 fun Worker.mark(day: String, m: String?) = copy(marks = if (m == null) marks - day else marks + (day to m))
 
-private val inr = java.text.NumberFormat.getNumberInstance(Locale.forLanguageTag("en-IN")).apply { maximumFractionDigits = 1 }
-
-/** ₹1,00,000 style (Indian grouping). */
-fun Double.money(): String = "₹" + inr.format(this)
+/** ₹1,00,000 style (Indian grouping), done by hand so it's identical on every device and JVM. */
+fun Double.money(): String {
+    val whole = fmt().substringBefore('.').trimStart('-')
+    val frac = fmt().substringAfter('.', "").let { if (it.isEmpty()) "" else ".$it" }
+    val head = whole.dropLast(3)
+    val grouped = if (head.isEmpty()) whole else head.reversed().chunked(2).joinToString(",").reversed() + "," + whole.takeLast(3)
+    return (if (this < 0) "-₹" else "₹") + grouped + frac
+}
 
 fun Double.fmt(): String = if (this % 1.0 == 0.0) toLong().toString() else String.format(Locale.US, "%.1f", this)
 

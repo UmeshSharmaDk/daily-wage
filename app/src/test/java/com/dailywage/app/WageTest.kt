@@ -17,5 +17,7 @@ class WageTest {
         assertEquals(1, w.count(HALF))
         assertEquals(2500.0, Work("w", "Site", listOf(w, w)).payable(roles), 0.0)
         assertEquals("₹1,00,000", 100000.0.money())
+        assertEquals("₹500", 500.0.money())
+        assertEquals("₹12,34,567.5", 1234567.5.money())
     }
 }
