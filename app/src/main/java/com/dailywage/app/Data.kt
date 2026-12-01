@@ -11,8 +11,17 @@ import java.util.UUID
 
 data class Role(val name: String, val wage: Double)
 
+/** Money handed to a worker (wage or advance), on an ISO date. */
+data class Payment(val id: String, val date: String, val amount: Double, val note: String = "")
+
 /** marks: ISO date ("2026-11-30") -> PRESENT / HALF / ABSENT */
-data class Worker(val id: String, val name: String, val role: String, val marks: Map<String, String> = emptyMap())
+data class Worker(
+    val id: String,
+    val name: String,
+    val role: String,
+    val marks: Map<String, String> = emptyMap(),
+    val payments: List<Payment> = emptyList(),
+)
 
 data class Work(val id: String, val name: String, val workers: List<Worker> = emptyList())
 
@@ -31,8 +40,14 @@ fun Worker.wage(roles: List<Role>, prefix: String = "") =
 
 fun Worker.count(mark: String, prefix: String = "") = marks.count { it.key.startsWith(prefix) && it.value == mark }
 
-/** Full amount payable for every marked day of every worker. */
-fun Work.payable(roles: List<Role>, prefix: String = "") = workers.sumOf { it.wage(roles, prefix) }
+fun Worker.paid(prefix: String = "") = payments.filter { it.date.startsWith(prefix) }.sumOf { it.amount }
+
+/** What is still owed: everything earned minus everything paid (negative = paid in advance). */
+fun Worker.balance(roles: List<Role>) = wage(roles) - paid()
+
+fun Work.earned(roles: List<Role>, prefix: String = "") = workers.sumOf { it.wage(roles, prefix) }
+fun Work.paid(prefix: String = "") = workers.sumOf { it.paid(prefix) }
+fun Work.balance(roles: List<Role>) = earned(roles) - paid()
 
 fun Worker.mark(day: String, m: String?) = copy(marks = if (m == null) marks - day else marks + (day to m))
 
@@ -87,7 +102,11 @@ class Store(private val file: File, seed: () -> String) {
             Work(w.getString("id"), w.getString("name"), w.getJSONArray("workers").objs().map { k ->
                 val m = k.getJSONObject("marks")
                 Worker(k.getString("id"), k.getString("name"), k.getString("role"),
-                    m.keys().asSequence().associateWith { m.getString(it) })
+                    m.keys().asSequence().associateWith { m.getString(it) },
+                    // optional: files saved before payments existed have none
+                    k.optJSONArray("payments")?.objs()?.map {
+                        Payment(it.getString("id"), it.getString("date"), it.getDouble("amount"), it.optString("note"))
+                    } ?: emptyList())
             })
         }
     }
@@ -98,6 +117,9 @@ class Store(private val file: File, seed: () -> String) {
             .put("works", JSONArray(works.map { w ->
                 JSONObject().put("id", w.id).put("name", w.name).put("workers", JSONArray(w.workers.map { k ->
                     JSONObject().put("id", k.id).put("name", k.name).put("role", k.role).put("marks", JSONObject(k.marks))
+                        .put("payments", JSONArray(k.payments.map {
+                            JSONObject().put("id", it.id).put("date", it.date).put("amount", it.amount).put("note", it.note)
+                        }))
                 }))
             }))
         val tmp = File(file.path + ".tmp")
