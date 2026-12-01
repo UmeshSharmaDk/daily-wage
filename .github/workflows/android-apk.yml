@@ -142,8 +142,17 @@ jobs:
           set -e
           R="-R $GITHUB_REPOSITORY"
           gh release view android-app $R >/dev/null 2>&1 || gh release create android-app $R --target main --prerelease \
-            --title "Android app (latest)" --notes "Latest APK from main, published by CI."
+            --title "Android app (latest)" --notes "Latest APK from main, published by CI. Installed apps update themselves from here."
+          # latest.json is what installed apps read to offer an update (Updater.kt).
+          CODE=$(echo "$APK" | sed -E 's/.*-build([0-9]+)\.apk$/\1/')
+          NAME=$(echo "$APK" | sed -E 's/.*-v([0-9.]+)-build.*/\1/')
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          printf '{"versionCode":%s,"versionName":"%s","apkFile":"%s","sha256":"%s","size":%s,"publishedAt":"%s"}\n' \
+            "$CODE" "$NAME" "$APK" "$SHA" "$(stat -c%s "$APK")" "$(date -u +%FT%TZ)" > latest.json
+          cat latest.json
+          # The APK first, so latest.json never names a file that is not there yet.
           gh release upload android-app "$APK" $R --clobber
+          gh release upload android-app latest.json $R --clobber
           for old in $(gh release view android-app $R --json assets -q '.assets[].name' | grep -E '^DailyWage-.*\.apk$' | grep -vx "$APK"); do
             gh release delete-asset android-app "$old" $R -y
           done
