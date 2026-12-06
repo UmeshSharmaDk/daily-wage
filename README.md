@@ -18,6 +18,8 @@ On first launch the app starts with the 4 default roles from `app/src/main/asset
 
 Like the billing and CRM apps, the app checks for a newer build each time it opens. If there is one, the Works screen shows **Update available**. Tapping **Update now** downloads the APK, checks its SHA-256, and opens Android's installer. The first time, Android asks you to allow installs from Daily Wage. Your attendance and payments are kept.
 
+Direct download link (always the newest build, used by the QR code in `docs/`): https://github.com/UmeshSharmaDk/daily-wage/releases/download/android-app/DailyWage.apk
+
 The app reads `latest.json` from the `android-app` release, which CI refreshes on every build of `main`. Phones download it without signing in, so **this repository must be public**.
 
 ## Where data is kept
