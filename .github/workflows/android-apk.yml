@@ -153,6 +153,9 @@ jobs:
           # The APK first, so latest.json never names a file that is not there yet.
           gh release upload android-app "$APK" $R --clobber
           gh release upload android-app latest.json $R --clobber
+          # A copy under a name that never changes, so a printed QR code / link always gets the newest APK.
+          cp "$APK" DailyWage.apk
+          gh release upload android-app DailyWage.apk $R --clobber
           for old in $(gh release view android-app $R --json assets -q '.assets[].name' | grep -E '^DailyWage-.*\.apk$' | grep -vx "$APK"); do
             gh release delete-asset android-app "$old" $R -y
           done
